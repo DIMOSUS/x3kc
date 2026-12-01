@@ -10,8 +10,10 @@ P_CaptureJoyAxis
 P_GetJoyDevice
 P_GetJoyRole
 P_GetJoyRoleName
+P_GetUpscalerSharpness
 P_ResetJoyBindings
 P_SetJoyDevice
 P_SetJoyRole
+P_SetUpscalerSharpness
 SA_GetBulletTypeHalfZ
 X2_GetStoryBuild

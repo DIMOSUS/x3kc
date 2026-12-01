@@ -272,9 +272,11 @@ P_CaptureJoyAxis	mutating	start 1 stores axis positions for later polls
 P_GetJoyDevice	pure	answers device key of a slot
 P_GetJoyRole	pure	answers role source string
 P_GetJoyRoleName	pure	answers role display name
+P_GetUpscalerSharpness	pure	answers upscaler sharpness in percent
 P_ResetJoyBindings	mutating	clears joystick binding profile
 P_SetJoyDevice	mutating	sets device slot
 P_SetJoyRole	mutating	binds role to axis
+P_SetUpscalerSharpness	mutating	sets upscaler sharpness in percent
 SA_AllocObject	mutating	allocates and registers a new world object
 SA_AllocTake	mutating	creates a CutHandle owned by the sector
 SA_AllocTextInst	mutating	creates a 3D text scene node
