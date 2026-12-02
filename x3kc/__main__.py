@@ -91,6 +91,8 @@ MSCI scripts (addon/scripts/*.pck|xml)
                                         MSCI sugar -> script XML: preprocessor, functions, subs, foreach, +=,
                                         type warnings; --text writes the lowered editor text instead
   msci check <db.json> <dir>            decoder vs the <sourceplaintext> of every script
+  msci check-types <db.json> <file.msci|dir>... [--scripts DIR] [--warnings-as-errors]
+                                        type warnings in MSCI source and its static script calls
   msci verify <db.json> <dir>           assembler vs the <codearray> of every script
   msci map <x3story.kc|dir> <texts.tsv> <out.md> [--json F]
                                         which KC methods/natives every MSCI command calls
@@ -129,6 +131,7 @@ def main(argv=None):
             return 2
         sub, rest = rest[0], rest[1:]
         table = {'dis': ('msci', 'dis'), 'check': ('msci', 'check'), 'asm': ('msci_asm', 'asm'),
+                 'check-types': ('msci_check_types', None),
                  'new': ('msci_asm', 'new'), 'build': ('msci_sugar', None),
                  'verify': ('msci_asm', 'check'), 'map': ('msci_map', None),
                  'cost': ('msci_cost', None), 'usage': ('msci_usage', None), 'learn': ('msci_learn', None),

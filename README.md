@@ -118,6 +118,7 @@ x3kc msci dis work/msci_db.json work/scripts/plugin.foo.xml > foo.txt
 x3kc msci asm work/msci_db.json work/scripts/plugin.foo.xml foo.txt > plugin.foo.xml
 x3kc msci new work/msci_db.json my.script.txt -o my.script.xml       a new script: header from `//` lines
 x3kc msci build work/msci_db.json my.script.xms -o my.script.xml     the same from MSCI sugar (--text: lowered text)
+x3kc msci check-types work/msci_db.json path/to/scripts             type warnings in .msci source, no output files
 ```
 Farnham's Legacy: `x3kc msci-setup "<TC dir>" work-fl --addon addon2` (and `extract … --addon addon2`).
 

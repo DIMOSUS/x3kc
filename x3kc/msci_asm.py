@@ -689,24 +689,34 @@ def new_script(A, db, path_txt, engine=40):
 
 
 def new_script_text(A, db, text, engine=40):
-    """new_script from the text itself (msci_sugar builds its lowered text this way)."""
+    """Build script XML directly from source text."""
+    return script_xml(*assemble_script_text(A, db, text, engine))
+
+
+def assemble_script_text(A, db, text, engine=40):
+    """Assemble text into the code array, editor lines and argument declarations."""
     lines = text.replace('\r', '').split('\n')
     name = desc = None
     version = command = 0
     args = []
     types = {v: int(k) for k, v in db['text'].get('2000', {}).items()}
-    for l in lines:
+    for source_line, l in enumerate(lines, 1):
         s = l.strip()
         if not s.startswith('//'):
             continue
         m = OPT_RX.match(s)
         if m:
-            if m.group(1) == 'version':
-                version = int(m.group(2))
-            elif m.group(1) == 'command':
-                command = m.group(2)[1:-1] if m.group(2).startswith("'") else int(m.group(2))
+            option, value = m.groups()
+            if option == 'command':
+                command = value[1:-1] if value.startswith("'") else int(value)
+            elif value.startswith("'"):
+                error = AsmError('%s must be an integer' % option)
+                error.source_line = source_line
+                raise error
+            elif option == 'version':
+                version = int(value)
             else:
-                engine = int(m.group(2))
+                engine = int(value)
             continue
         m = ARG_RX.match(s)
         if m:
@@ -732,6 +742,12 @@ def new_script_text(A, db, text, engine=40):
         body.pop()
     names, code, extra = A.script(body, [a[0] for a in args], exact=True, raw_vars=raw_layout(lines))
     arr = [name, engine, desc, version, 0, names or 0, code, [[types[t], d] for _, t, d in args] or 0, extra or 0, command]
+    return arr, body, args
+
+
+def script_xml(arr, body, args):
+    """Serialize an assembled script in the game's XML format."""
+    name, engine, desc, version = arr[:4]
     esc = msci.html.escape
     out = ['<?xml version="1.0" standalone="yes" ?>', '<?xml-stylesheet href="x2script.xsl" type="text/xsl" ?>',
            '<script>', '<name>%s</name>' % esc(name), '<version>%d</version>' % version,

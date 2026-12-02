@@ -268,6 +268,135 @@ class Build(Files):
         self.assertEqual(r.errors, [], r.diags)
         self.assertEqual([d.line for d in r.diags if d.severity == 'warning'], [src.count('\n') + 2], r.diags)
 
+    def test_check_types_cli(self):
+        from x3kc.__main__ import main as cli
+
+        os.mkdir(os.path.join(self.dir, 'library'))
+        callee = self.write('library/lib.types.msci', '// lib.types  (typed callee)\n'
+                            '//   $sector: Var/Sector  "Sector"\n'
+                            '// returns: Var/Ship\nreturn [PLAYERSHIP]\n')
+        caller = self.write('caller.msci', '// caller  (typed caller)\n'
+                            '//   $ship: Var/Ship  "Ship"\n'
+                            '@ $result = [THIS] -> call script lib.types : Sector=$ship\n'
+                            '  $x = $result -> get universe x index\n'
+                            '@ = [THIS] -> call script lib.types : Sector=null\n'
+                            '@ = [THIS] -> call script external : ???=$ship\n')
+        args = ['msci', 'check-types', self.db_path, caller, '--scripts', os.path.dirname(callee)]
+        with contextlib.redirect_stderr(io.StringIO()) as stderr:
+            self.assertEqual(cli(args), 0)
+        first, second = stderr.getvalue().splitlines()
+        self.assertIn(':3:1: warning: argument 1 (Sector: Var/Sector) of `call script lib.types`', first)
+        self.assertIn(':4:3: warning: reference object of `get universe x index` (expected sector)', second)
+        self.assertIn('which holds a ship (set at', second)
+
+        with contextlib.redirect_stderr(io.StringIO()) as stderr:
+            self.assertEqual(cli(args + ['--warnings-as-errors']), 1)
+        self.assertEqual(stderr.getvalue().splitlines(), [first, second])
+        self.assertFalse(os.path.exists(os.path.join(self.dir, 'caller.xml')))
+
+    def test_check_types_checks_the_declared_return(self):
+        from x3kc.__main__ import main as cli
+
+        src = self.write('callee.msci', '// callee  (typed callee)\n// returns: Var/Array\nreturn [PLAYERSHIP]\n')
+        with contextlib.redirect_stderr(io.StringIO()) as stderr:
+            self.assertEqual(cli(['msci', 'check-types', self.db_path, src]), 0)
+        self.assertIn(':3:1: warning: declared array result of `return` gets a ship', stderr.getvalue())
+
+    def test_check_types_ignores_xml_tags_in_editor_text(self):
+        from x3kc.__main__ import main as cli
+
+        text = '// returns: Var/Number\n* <codearray> is a tag </codearray>\nreturn 1\n'
+        result = self.build(text)
+        self.assertEqual(result.diags, [])
+        path_xml = self.write('lib.sugar.test.xml', result.xml)
+        self.assertEqual(msci.read_script(path_xml)[0], result.code)
+        src = self.write('lib.sugar.test.msci', HEAD + text)
+        with contextlib.redirect_stderr(io.StringIO()) as stderr:
+            self.assertEqual(cli(['msci', 'check-types', self.db_path, src]), 0)
+        self.assertEqual(stderr.getvalue(), '')
+
+    def test_check_types_reports_errors_and_continues_through_a_directory(self):
+        from x3kc.__main__ import main as cli
+
+        with open(os.path.join(self.dir, 'bad-encoding.msci'), 'wb') as f:
+            f.write(b'\xff')
+        self.write('bad-header.msci', "// bad-header  (bad header)\n// version: 'word'\nreturn null\n")
+        self.write('checked.msci', '// checked  (checked)\n// returns: Var/Array\nreturn 1\n')
+        with contextlib.redirect_stderr(io.StringIO()) as stderr:
+            self.assertEqual(cli(['msci', 'check-types', self.db_path, self.dir]), 1)
+        output = stderr.getvalue()
+        self.assertIn('bad-encoding.msci:1:1: cannot read source:', output)
+        self.assertIn('bad-header.msci:2:1: version must be an integer', output)
+        self.assertIn('checked.msci:3:1: warning: declared array result of `return` gets a number', output)
+
+    def test_check_types_respects_additional_argument_types_and_literals(self):
+        from x3kc.__main__ import main as cli
+
+        self.write('lib.types.msci', '// lib.types  (typed callee)\n'
+                   '//   $target: Var/Sector  "Target"\n'
+                   "// accepts $target: Var/Ship | 'counter.missile'\nreturn null\n")
+        self.write('lib.label.msci', '// lib.label  (text label)\n'
+                   '//   $label: Var/String  "Label"\nreturn null\n')
+        src = self.write('caller.msci', '// caller  (typed caller)\n'
+                         '//   $sector: Var/Sector  "Sector"\n'
+                         '@ = [THIS] -> call script lib.types : Target=$sector\n'
+                         '@ = [THIS] -> call script lib.types : Target=[PLAYERSHIP]\n'
+                         "@ = [THIS] -> call script lib.types : Target='counter.missile'\n"
+                         "@ = [THIS] -> call script lib.types : Target='typo'\n"
+                         '@ = [THIS] -> call script lib.types : Target=17\n'
+                         "@ = [THIS] -> call script lib.label : Label='title'\n"
+                         '@ = [THIS] -> call script lib.label : Label=17\n')
+        with contextlib.redirect_stderr(io.StringIO()) as stderr:
+            self.assertEqual(cli(['msci', 'check-types', self.db_path, src]), 0)
+        warnings = stderr.getvalue().splitlines()
+        self.assertEqual(len(warnings), 3, warnings)
+        self.assertIn(":6:1: warning: argument 1 (Target: Var/Sector | Var/Ship | 'counter.missile')", warnings[0])
+        self.assertIn(':7:1: warning:', warnings[1])
+        self.assertIn(':9:1: warning: argument 1 (Label: Var/String)', warnings[2])
+
+    def test_check_types_refines_a_class_guard_until_a_write_or_join(self):
+        from x3kc.__main__ import main as cli
+
+        self.write('takes.sector.msci', '// takes.sector  (sector)\n'
+                   '//   $x: Var/Sector  "Target"\nreturn null\n')
+        self.write('takes.station.msci', '// takes.station  (station)\n'
+                   '//   $x: Var/Station  "Target"\nreturn null\n')
+        src = self.write('caller.msci', '// caller  (typed caller)\n'
+                         '//   $dest: Var/Station  "Destination"\n'
+                         '//   $station: Var/Station  "Station"\n'
+                         'if $condition\n'
+                         'else if $dest -> is of class Sector\n'
+                         '  @ = [THIS] -> call script takes.sector : Target=$dest\n'
+                         '  @ = [THIS] -> call script takes.station : Target=$dest\n'
+                         '  $dest = $station\n'
+                         '  @ = [THIS] -> call script takes.sector : Target=$dest\n'
+                         'end\n'
+                         '@ = [THIS] -> call script takes.sector : Target=$dest\n')
+        with contextlib.redirect_stderr(io.StringIO()) as stderr:
+            self.assertEqual(cli(['msci', 'check-types', self.db_path, src]), 0)
+        narrowed, after_write, after_join = stderr.getvalue().splitlines()
+        self.assertIn(':7:3: warning:', narrowed)
+        self.assertIn('which holds a sector (checked at', narrowed)
+        self.assertIn(':9:3: warning:', after_write)
+        self.assertIn(':11:1: warning:', after_join)
+
+    def test_check_types_class_guard_cannot_be_bypassed_by_a_jump(self):
+        from x3kc.__main__ import main as cli
+
+        self.write('takes.sector.msci', '// takes.sector  (sector)\n'
+                   '//   $x: Var/Sector  "Target"\nreturn null\n')
+        src = self.write('caller.msci', '// caller  (typed caller)\n'
+                         '//   $dest: Var/Station  "Destination"\n'
+                         'do if $condition\n'
+                         '  goto label inside\n'
+                         'if $dest -> is of class Sector\n'
+                         'inside:\n'
+                         '  @ = [THIS] -> call script takes.sector : Target=$dest\n'
+                         'end\n')
+        with contextlib.redirect_stderr(io.StringIO()) as stderr:
+            self.assertEqual(cli(['msci', 'check-types', self.db_path, src]), 0)
+        self.assertIn(':7:3: warning:', stderr.getvalue())
+
     def test_stock_scripts_build_identically(self):
         scripts = os.path.join(self.work, 'scripts')
         names = ['!config.add.wares.few.one', '!fight.attack.object.bomber', '!lib.msg.found.enemies',

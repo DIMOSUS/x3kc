@@ -16,6 +16,7 @@ Layers, in order (docs/msci_manual.md, "MSCI sugar"):
      header argument types, literals and expressions; a known type passed to a parameter of another type warns.
 Messages are `file:line:col: message` (`warning: ...` for warnings).
 """
+from collections import deque
 import json
 import os
 import re
@@ -830,10 +831,11 @@ class Lowerer:
 
 
 # ---- type warnings -----------------------------------------------------------------------------------------------
-KIND_OF_DTYPE = {4: 'number', 5: 'string', 65542: 'ship', 65543: 'station', 65544: 'sector', 9: 'ware', 10: 'race',
-                 12: 'class', 21: 'array', 29: 'table'}
+KIND_OF_DTYPE = {4: 'number', 5: 'string', 65542: 'ship', 65543: 'station', 65544: 'sector', 65559: 'wing',
+                 9: 'ware', 10: 'race', 12: 'class', 21: 'array', 29: 'table'}
 ARG_KIND = {'Var/Number': 'number', 'Var/String': 'string', 'Var/Ship': 'ship', 'Var/Station': 'station',
-            'Var/Sector': 'sector', 'Var/Ware': 'ware', 'Var/Race': 'race', 'Var/Class': 'class', 'Var/Array': 'array'}
+            'Var/Sector': 'sector', 'Var/Wing': 'wing', 'Var/Ware': 'ware', 'Var/Race': 'race', 'Var/Class': 'class',
+            'Var/Array': 'array'}
 SHIP, STATION = {'ship'}, {'station'}
 ACCEPT = {
     # Var/String is not checked: the stock scripts pass arrays (menu columns) and objects (printed by name)
@@ -842,10 +844,11 @@ ACCEPT = {
     'Var/Station': STATION, 'Var/Station owned by Player': STATION,
     'Var/Ship/Station': SHIP | STATION, 'Var/Ship/Station owned by Player': SHIP | STATION,
     'Var/Station/Carrier': SHIP | STATION, 'Var/Station/Carrier owned by Player': SHIP | STATION,
-    'Var/Sector': {'sector'}, 'Var/Array': {'array', 'table'}, 'Var/Ware': {'ware', 'number'}, 'Var/Race': {'race'},
+    'Var/Sector': {'sector'}, 'Var/Wing': {'wing'}, 'Var/Array': {'array', 'table'},
+    'Var/Ware': {'ware', 'number'}, 'Var/Race': {'race'},
     'Var/Class': {'class'},
     # an object: FL also calls table and string commands on `$x ->`; only plainly non-object values warn
-    'RefObj': {'ship', 'station', 'sector', 'array', 'table', 'string'},
+    'RefObj': {'ship', 'station', 'sector', 'wing', 'array', 'table', 'string'},
 }
 # (command id, parameter index) -> (more kinds the parameter takes than its type says, addons); from the command
 # semantics and the stock scripts that rely on it
@@ -862,6 +865,7 @@ PARAM_ACCEPT = {
     (810, 3): ({'table'}, 'fl'),            # find a random sector: owner= a table of races (!lib.activate.xenonhub)
 }
 CONST_KIND = {'TRUE': 'number', 'FALSE': 'number', 'PLAYERSHIP': 'ship', 'SECTOR': 'sector', 'MAX': 'number'}
+CLASS_KIND = {'Ship': 'ship', 'Station': 'station', 'Sector': 'sector', 'Wing': 'wing'}
 CMP_OPS = {0, 1, 2, 3, 4, 5, 9, 10, 65556}
 NUM_OPS = {6, 7, 8, 12, 13, 14, 15, 65554, 65555}
 _SEM = {}
@@ -935,15 +939,82 @@ def operands(A, cid, line):
     return out
 
 
-def typecheck(A, names, code, arg_types, addon, where):
+def class_facts(printer, code, decoded, results, kinds):
+    """Find class checks that hold along every path into a line."""
+    branches, guards = {}, {}
+    for index, result in results.items():
+        if result >= 0 or not result & 0x20000000:
+            continue
+        jump = (result >> 8) & 0xffff
+        success, failure = (jump, index + 1) if result & 0x40000000 else (index + 1, jump)
+        branches[index] = (success, failure)
+        if code[index][0] != 705:  # is of class
+            continue
+        pairs = {param: pair for param, form, pair in decoded[index] if form == 'pair'}
+        ref_type, variable = pairs.get(20, (None, None))
+        class_type, class_id = pairs.get(23, (None, None))
+        if ref_type != 131074 or class_type != 12 or kinds.get(variable, (None,))[0] not in CLASS_KIND.values():
+            # `is of class` also accepts class IDs as subjects. Refine only values already known to be objects.
+            continue
+        object_kind = CLASS_KIND.get(printer.t(2006, class_id, ''))
+        if object_kind:
+            guards[index] = (variable, object_kind)
+    if not guards:
+        return {}
+
+    facts = {0: {}}
+    pending = deque([0])
+
+    def flow(index, incoming):
+        if not isinstance(index, int) or not 0 <= index < len(code):
+            return
+        previous = facts.get(index)
+        merged = incoming
+        if previous is not None:
+            merged = {var: fact for var, fact in previous.items() if incoming.get(var) == fact}
+        if merged != previous:
+            facts[index] = merged
+            pending.append(index)
+
+    while pending:
+        index = pending.popleft()
+        current = facts[index]
+        cid = code[index][0]
+        result = results.get(index)
+        if result in current:
+            current = {var: fact for var, fact in current.items() if var != result}
+        if index in branches:
+            success, failure = branches[index]
+            guard = guards.get(index)
+            if guard:
+                variable, object_kind = guard
+                narrowed = current.copy()
+                narrowed[variable] = (object_kind, index)
+                flow(success, narrowed)
+            else:
+                flow(success, current)
+            flow(failure, current)
+        elif cid in (100, 112):  # goto label and generated jumps
+            flow(code[index][1], current)
+        elif cid == 1167:  # gosub shares variables with its caller
+            flow(code[index][1], {})
+            flow(index + 1, {})
+        elif cid not in (103, 1168):  # return, endsub
+            flow(index + 1, current)
+    return facts
+
+
+def typecheck(A, names, code, arg_types, addon, where, *, funcs=(), scripts=None, result_kind=None, ref_types=None):
     """Warnings [(code line index, message)] for typed parameters given a value of a known other type.
-    where(code index) -> text for 'set at ...'."""
+    where(code index) -> text for 'set at ...'. scripts maps static call targets to their signatures."""
     ret = semantics(addon)
     T = A.p
     assigns = []        # (var, source, code index); source: kind | ('var', j) | ('expr', pairs) | None (unknown)
     for v, t in enumerate(arg_types):
         assigns.append((v, ARG_KIND.get(t), None))
     decoded = []
+    callees = {}
+    results = {}
     for idx, ln in enumerate(code):
         cid = ln[0]
         if cid in (3, 112, 100, 101, 1167, 1168):
@@ -951,14 +1022,22 @@ def typecheck(A, names, code, arg_types, addon, where):
             continue
         ops = operands(A, cid, ln)
         decoded.append(ops)
+        if cid == 102 and scripts:
+            name = next((v for p, kind, v in ops if p == 7 and kind == 'cell'), None)
+            if isinstance(name, str) and name in scripts:
+                callees[idx] = (name, scripts[name])
         rv = next((v for p, kind, v in ops if kind == 'ret'), None)
-        if not isinstance(rv, int) or rv < 0:
+        if not isinstance(rv, int):
+            continue
+        results[idx] = rv
+        if rv < 0:
             continue
         if cid == 104:
             pairs = next(v for p, kind, v in ops if kind == 'expr')
             assigns.append((rv, ('expr', pairs), idx))
         elif cid == 102:
-            assigns.append((rv, None, idx))
+            callee = callees.get(idx)
+            assigns.append((rv, callee[1].result_kind if callee else None, idx))
         else:
             assigns.append((rv, ret.get(cid), idx))
 
@@ -1007,42 +1086,89 @@ def typecheck(A, names, code, arg_types, addon, where):
         if new == kinds:
             break
         kinds = new
+    tested = class_facts(T, code, decoded, results, kinds)
     out = []
 
     def shown(v):
         n = names[v] if 0 <= v < len(names) else str(v)
         m = re.match(r'fn\.(' + NAME + r')$', n)
-        if m and m.group(1) in where.funcs:
+        if m and m.group(1) in funcs:
             return 'the result of %s()' % m.group(1)
-        for f in where.funcs:
+        for f in funcs:
             if n.startswith('fn.%s.' % f):
                 return '$' + n[len(f) + 4:]
         return '$' + n
+
+    def mismatch(idx, operand, accepted):
+        kind = pair_kind(operand, kinds)
+        fact = tested.get(idx, {}).get(operand[1]) if operand[0] == 131074 else None
+        if fact:
+            kind = fact[0]
+        return kind if kind not in (None, 'null') and kind not in accepted else None
+
+    def warn(idx, operand, kind, context):
+        what = article(kind)
+        if operand[0] == 131074:
+            source = kinds[operand[1]][1]
+            fact = tested.get(idx, {}).get(operand[1])
+            if fact:
+                origin = 'checked at %s' % where(fact[1])
+            else:
+                origin = 'set at %s' % where(source) if source is not None else 'its declared argument type'
+            what = '%s, which holds %s (%s)' % (shown(operand[1]), what, origin)
+        out.append((idx, '%s gets %s' % (context, what)))
+
+    def check(idx, operand, accepted, context):
+        kind = mismatch(idx, operand, accepted)
+        if kind:
+            warn(idx, operand, kind, context)
+
     for idx, ops in enumerate(decoded):
         if not ops:
             continue
+        cid = code[idx][0]
+        if idx in callees:
+            name, callee = callees[idx]
+            values = next(v for p, kind, v in ops if kind == 'args')
+            for position, (arg, value) in enumerate(zip(callee.arguments, values), 1):
+                # Built-in commands often coerce Var/String, while a script can declare its own wider contract.
+                accepted = {'string'} if arg.type_name == 'Var/String' else ACCEPT.get(arg.type_name)
+                if accepted is None or arg.type_name == 'RefObj':
+                    continue
+                extra_kinds = {ARG_KIND[extra] for extra in arg.extra if extra in ARG_KIND}
+                literals = {extra[1:-1] for extra in arg.extra if extra.startswith("'")}
+                if value[0] == 5 and value[1] in literals:
+                    continue
+                if literals and value[0] == 131074:
+                    extra_kinds.add('string')  # the checker does not track the contents of string variables
+                declared = ' | '.join((arg.type_name,) + arg.extra)
+                check(idx, value, accepted | extra_kinds, 'argument %d (%s: %s) of `call script %s`' %
+                      (position, arg.description, declared, name))
+        if cid == 103 and result_kind is not None:
+            for _, kind, value in ops:
+                if kind == 'pair':
+                    check(idx, value, {result_kind}, 'declared %s result of `return`' % result_kind)
         for i, (p, kind, v) in enumerate(ops):
             if kind != 'pair':
                 continue
             pt = T.t(2000, p, '')
-            acc = ACCEPT.get(pt)
+            ref_kind = ref_types.get(cid) if p == 20 and ref_types else None
+            acc = ref_kind or ACCEPT.get(pt)
             if acc is None:
                 continue
-            more = PARAM_ACCEPT.get((code[idx][0], i))
+            more = PARAM_ACCEPT.get((cid, i))
             if more and addon in more[1].split():
-                acc = acc | more[0]
-            k = pair_kind(v, kinds)
-            if k is None or k == 'null' or k in acc:
+                acc = more[0].union(acc)
+            actual_kind = mismatch(idx, v, acc)
+            if not actual_kind:
                 continue
-            if v[0] == 131074:
-                info = kinds.get(v[1])
-                what = '%s, which holds %s%s' % (shown(v[1]), article(k), (' (set at %s)' % where(info[1]))
-                                                   if info and info[1] is not None else ' (its declared argument type)')
-            else:
-                what = article(k)
-            cmd = re.sub(r'%\d', ' ', T.cmdtext(code[idx][0]))
+            cmd = re.sub(r'%\d', ' ', T.cmdtext(cid))
             cmd = ' '.join(cmd.replace('->', ' ').split())
-            out.append((idx, '%s parameter of `%s` gets %s' % (pt, cmd, what)))
+            if ref_kind:
+                context = 'reference object of `%s` (expected %s)' % (cmd, ' or '.join(ref_kind))
+            else:
+                context = '%s parameter of `%s`' % (pt, cmd)
+            warn(idx, v, actual_kind, context)
     return out
 
 
@@ -1079,8 +1205,12 @@ def build(path, db=None, A=None, defines=(), text=None, reader=None, engine=40, 
     try:
         r.xml = msci_asm.new_script_text(A, db, r.text, engine)
     except msci_asm.AsmError as x:
+        source_line = getattr(x, 'source_line', None)
         k = getattr(x, 'lineno', None)
-        if k is not None and k < len(body):
+        if source_line is not None and source_line <= len(header):
+            ln = header[source_line - 1]
+            r.diags.append(Diag(ln.file, ln.line, ln.col, str(x)))
+        elif k is not None and k < len(body):
             ln = body[k][1]
             r.diags.append(Diag(ln.file, ln.line, ln.col, getattr(x, 'msg', str(x)) +
                                 ('' if body[k][0].strip() == ln.text.strip() else '  [lowered: %s]' % body[k][0].strip())))
@@ -1088,8 +1218,7 @@ def build(path, db=None, A=None, defines=(), text=None, reader=None, engine=40, 
             ln = body[-1][1] if body else Line('', path, 1)
             r.diags.append(Diag(ln.file, ln.line, 1, str(x)))
         return r
-    m = re.search(r'<codearray>(.*?)</codearray>', r.xml, re.S)
-    r.code = msci.sval(msci.ET.fromstring(m.group(1).strip()))
+    r.code, _ = msci.parse_script(r.xml)
     if types:
         code_src = {}
         for o in A.origin:
@@ -1101,8 +1230,7 @@ def build(path, db=None, A=None, defines=(), text=None, reader=None, engine=40, 
         def where(idx):
             ln = code_src.get(idx)
             return '%s:%d' % (ln.file, ln.line) if ln else '?'
-        where.funcs = lo.funcs
-        for idx, msg in typecheck(A, names, r.code[6], argtypes, addon or addon_of(db), where):
+        for idx, msg in typecheck(A, names, r.code[6], argtypes, addon or addon_of(db), where, funcs=lo.funcs):
             ln = code_src.get(idx)
             if ln is not None:
                 r.diags.append(Diag(ln.file, ln.line, ln.col, msg, 'warning'))

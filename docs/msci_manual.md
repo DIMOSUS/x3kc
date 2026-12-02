@@ -276,6 +276,36 @@ x3kc reads and writes the text the in-game editor shows (`<sourceplaintext>`): o
   prints them: `$a + 1`, `( $a + 1 ) * 2`, `$a == 3 AND $b < 5`, `not` is written `!` or `if not`. An operand
   must be followed by a space or `)`; `$a+1` does not parse.
 
+## Type checking `.msci` sources
+
+```
+x3kc msci check-types <db.json> <file.msci|dir>... [--scripts DIR] [--warnings-as-errors]
+```
+
+Check one edition at a time using its command database. Checking a directory visits `.msci` files recursively.
+Checking a file indexes its siblings for call signatures. `--scripts` adds another directory to the signature
+index and can be repeated. The command assembles scripts in memory and prints `file:line:col` diagnostics.
+Assembly errors fail the command. Type warnings fail it only with `--warnings-as-errors`.
+
+- The checker uses argument types from script headers and infers variable types from assignments and command
+  results. For a known `call script` target it checks supplied arguments, including `Var/String`, against the
+  target's header in order.
+- `// accepts $target: Var/Ship | Var/Station | Var/Array` adds accepted types to `$target`'s declared argument
+  type. It only affects the checker. A quoted string such as `'counter.missile'` accepts that literal, and the
+  checker cannot distinguish its value from other strings held in variables.
+- A successful `is of class` condition can refine a known object variable to `Ship`, `Station`, `Sector` or
+  `Wing`. The narrower type applies on paths that pass through the check without reassigning the variable.
+- The checker checks specific types for the object before `->` in commands that move ships, get or set command
+  targets, set the current command, or read a sector's universe index. Other commands use the general MSCI
+  parameter checks.
+- Add `// returns: Var/Ship` to a script header to check that script's `return` values and propagate the declared
+  type to callers. Supported annotations are `Var/Number`, `Var/String`, `Var/Ship`, `Var/Station`, `Var/Sector`,
+  `Var/Wing`, `Var/Ware`, `Var/Race`, `Var/Class` and `Var/Array`. The annotation is a source comment.
+
+Unknown types and `null` do not produce type warnings. A call whose target is unknown has no argument or result
+types available to the checker. A script that deliberately accepts more than its header advertises can produce a
+warning at a valid call site.
+
 ## MSCI sugar (.xms)
 `x3kc msci build` reads a source layer over the text form and lowers it to plain editor text, which then goes
 through `msci new` unchanged. Everything lowers to ordinary commands (`gosub`, `while`, expressions, `inc`), so the

@@ -139,7 +139,14 @@ def sval(el):
 
 def read_script(path):
     raw = open(path, 'rb').read().decode('utf-8', 'replace')
-    m = re.search(r'<codearray>(.*?)</codearray>', raw, re.S)
+    return parse_script(raw)
+
+
+def parse_script(raw):
+    """Read the code array and editor text from the script XML."""
+    # Editor text can contain literal XML tags inside CDATA or comments.
+    sections = re.finditer(r'<!\[CDATA\[.*?\]\]>|<!--.*?-->|<codearray>(.*?)</codearray>', raw, re.S)
+    m = next((section for section in sections if section[1] is not None), None)
     if not m:
         return None, None
     code = sval(ET.fromstring(m.group(1).strip()))
