@@ -6,8 +6,9 @@ from . import __version__
 USAGE = """x3kc %s - X3: Terran Conflict / Albion Prelude KC script tools
 
 KC objects (l/*.obj: x3story, x3galedit, x3intro, x3config)
-  extract <game dir> <out dir> [--addon addon2]
-                                        copy the objects the game loads out of its catalogues
+  extract <game dir> <out dir> [--addon addon2] [--mod DIR | --no-mod]
+                                        copy the objects the game loads out of its catalogues (and
+                                        the x3_src mod folder, see msci-setup)
   decompile <obj> <out dir> [--names auto|FILE] [--pcs] [--asm-all] [--no-offsets] [--names-from PREV.obj]
             [--split]                   object -> source project (.kc + .pool + .ptch; --split: a split
                                         project, see split); --no-offsets: no
@@ -72,8 +73,11 @@ Debugging (docs/debugging.md)
 
 MSCI scripts (addon/scripts/*.pck|xml)
   msci-setup <game dir> <work dir> [--addon addon2] [--lang 044] [--xscript x3fl.xml]
-                                        texts, ware names, command database, unpacked scripts;
-                                        --addon addon2: Farnham's Legacy (X3FL.exe)
+             [--mod DIR | --no-mod]     texts, ware names, command database, unpacked scripts;
+                                        --addon addon2: Farnham's Legacy (X3FL.exe); the x3_src
+                                        engine's mod folder <game>/addon_mod (FL addon2_mod) is read
+                                        over the game when it exists (--mod: another folder, --no-mod:
+                                        the game alone); also texts, wares
   msci learn <db.json> <dir> [-o out.json] [--xscript x3fl.xml] [--no-synthetic]
                                         editor texts the game files lack, from the scripts' saved text; the
                                         rest get synthetic texts from the signature (msci-setup runs it)
@@ -118,6 +122,10 @@ Game files
 
 def main(argv=None):
     argv = list(sys.argv[1:] if argv is None else argv)
+    for stream in (sys.stdout, sys.stderr):
+        # names from the game files (catalogue members, texts) may not fit a non-UTF-8 console: escape, never crash
+        if hasattr(stream, 'reconfigure'):
+            stream.reconfigure(errors='backslashreplace')
     if not argv or argv[0] in ('-h', '--help', 'help'):
         print(USAGE)
         return 0
@@ -126,9 +134,9 @@ def main(argv=None):
         return 0
     cmd, rest = argv[0], argv[1:]
     if cmd == 'msci':
-        if not rest:
-            print(USAGE)
-            return 2
+        if not rest or rest[0] in ('-h', '--help', 'help'):
+            print(USAGE[USAGE.index('MSCI scripts'):USAGE.index('Mission Director')].rstrip())
+            return 0 if rest else 2
         sub, rest = rest[0], rest[1:]
         table = {'dis': ('msci', 'dis'), 'check': ('msci', 'check'), 'asm': ('msci_asm', 'asm'),
                  'check-types': ('msci_check_types', None),

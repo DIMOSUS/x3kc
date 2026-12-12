@@ -122,6 +122,15 @@ x3kc msci check-types work/msci_db.json path/to/scripts             type warning
 ```
 Farnham's Legacy: `x3kc msci-setup "<TC dir>" work-fl --addon addon2` (and `extract … --addon addon2`).
 
+**x3_src engine installs.** The x3_src engine (x3rw) reads a mod folder over the game: `<game>/addon_mod` (FL
+`addon2_mod`), its catalogues `01.cat`, `02.cat`, ... (up to the first missing number) above every catalogue of
+the game, its loose files (laid out like the game folder) above those. `extract`, `msci-setup`, `texts` and
+`wares` read it too when it exists, so the objects, the command database (the engine's own commands, FL
+3400-3408 among them), texts, ware names and scripts are the ones the engine loads; the first output line names
+the folder. `--mod DIR` reads another folder (the engine's `-mod DIR`), `--no-mod` the game alone, as the stock
+exe sees it. The Python functions (`gameio.extract`, `gameio.msci_setup`) read the game alone unless given
+`mod=`.
+
 Mission Director:
 ```
 x3kc md dis "addon/director/2.183 Dual Convoy.xml" -o dc.xmd     XML -> text

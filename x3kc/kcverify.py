@@ -19,6 +19,7 @@ sizes a class's fields from the parent records read before it; otherwise the hea
 Errors would break or crash the task in the game; warnings are suspicious but legal.
 """
 import argparse
+import bisect
 import os
 from collections import defaultdict
 
@@ -56,6 +57,7 @@ class Verifier:
         self.rows = rows
         self.entry = {e: (cid, r) for e, cid, r in rows}
         self.ends = {e: (rows[k + 1][0] if k + 1 < len(rows) else len(o.code)) for k, (e, _, _) in enumerate(rows)}
+        self.starts = sorted(self.ends)
         self.method_names = {o.string(r[1]) for _, _, r in rows}
         cls = {c.id: c for c in o.classes}
         self.nfields = {0: len(o.vars)}
@@ -103,6 +105,20 @@ class Verifier:
             self.err(e, e, 'does not start with frame')
         elif first.arg != frame:
             self.err(e, e, 'frame %d but the method row says %d' % (first.arg, frame))
+        # a jump into another method's code (an optimizing compiler shares identical tails): that method's
+        # instructions from the target on run in this frame, so they are checked as part of this method
+        pending = [t for i in list(ins.values()) for t in i.targets() if t not in ins]
+        while pending:
+            t = pending.pop()
+            if t in ins:
+                continue
+            k = bisect.bisect_right(self.starts, t) - 1
+            if k < 0 or self.starts[k] == e:
+                continue
+            for i in kcisa.walk(code, self.starts[k], self.ends[self.starts[k]]):
+                if i.pc >= t and i.pc not in ins:
+                    ins[i.pc] = i
+                    pending.extend(x for x in i.targets() if x not in ins)
         for i in ins.values():
             if i.op not in HANDLED:
                 self.err(e, i.pc, 'opcode %02x kills the task' % i.op)

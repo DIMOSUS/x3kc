@@ -1,4 +1,6 @@
 """Round trips and diagnostics on small hand-written sources (no game files needed)."""
+import contextlib
+import io
 import json
 import os
 import shutil
@@ -99,6 +101,33 @@ class RoundTrip(Base):
         rebuilt = os.path.join(self.dir, 'b.obj')
         self.assertEqual(cli(['compile', os.path.join(out, 't.kc'), '-o', rebuilt, '--check', obj]), 0)
         self.assertEqual(open(rebuilt, 'rb').read(), open(obj, 'rb').read())
+
+    def test_shared_tail(self):
+        # an optimizing compiler lets a method jump into another method's identical tail: asm `::A + 0x3`
+        src = ('function A(x) frame 0 asm {\n    push0\n    ret\n}\n'
+               'function B(x) frame 0 asm {\n    ldl 4\n    jf ::A + 0x3\n    push1\n    ret\n}\n')
+        obj = os.path.join(self.dir, 'a.obj')
+        self.assertEqual(cli(['compile', self.write('t.kc', src), '-o', obj]), 0)
+        out = os.path.join(self.dir, 'dec')
+        self.assertEqual(cli(['decompile', obj, out, '--name', 't']), 0)
+        with open(os.path.join(out, 't.kc'), encoding='latin1') as f:
+            self.assertIn('jf ::A + 0x3', f.read())
+        self.assertEqual(cli(['compile', os.path.join(out, 't.kc'), '-o', obj + '2', '--check', obj]), 0)
+
+    def test_row_order(self):
+        # another compiler may order a class's method table unlike its code: `row N` keeps the table order
+        src = ('class K = 10 {\n    function B() row 1 {\n        return 2;\n    }\n'
+               '    function A() row 0 {\n        return 1;\n    }\n}\n')
+        o = self.compile(src)
+        self.assertEqual([o.string(r[1]) for r in o.classes[0].methods], ['A', 'B'])
+        obj = os.path.join(self.dir, 'a.obj')
+        with open(obj, 'wb') as f:
+            f.write(o.serialize())
+        out = os.path.join(self.dir, 'dec')
+        self.assertEqual(cli(['decompile', obj, out, '--name', 't']), 0)
+        with open(os.path.join(out, 't.kc'), encoding='latin1') as f:
+            self.assertIn('function B() row 1 {', f.read())
+        self.assertEqual(cli(['compile', os.path.join(out, 't.kc'), '-o', obj + '2', '--check', obj]), 0)
 
     def test_no_offsets(self):
         o = self.compile(SOURCE)
@@ -285,6 +314,64 @@ class SaveCompat(Base):
         loc = src.replace('        while (x > 0) {', '        var extra = SE_Random(1);\n        while (x > 0) {')
         self.assertEqual(cli(['compile', self.write('mod2.kc', loc), '-o', out + '2', '--base', bp]), 3)
         self.assertFalse(os.path.exists(out + '2'))
+
+    def build(self, name, text, base, *extra):
+        """compile --base: (exit code, output)."""
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            rc = cli(['compile', self.write(name + '.kc', text), '-o', os.path.join(self.dir, name + '.obj'),
+                      '--base', base] + list(extra))
+        return rc, out.getvalue()
+
+    def base_obj(self, text):
+        bp = os.path.join(self.dir, 'base.obj')
+        with open(bp, 'wb') as f:
+            f.write(self.compile(text, 'base.kc').serialize())
+        return bp
+
+    def test_stamp_of_new_field(self):
+        # base build 100, its fields stamped 0 (no #stamp); a new field read from build-100 saves breaks them
+        bp = self.base_obj(SOURCE)
+        added = SOURCE.replace('    var m1 = {:};', '    var m1 = {:};\n    var extra = 1 @50;')
+        rc, log = self.build('low', added, bp)
+        self.assertEqual(rc, 3)
+        self.assertIn('new field Thing.extra (field 2 of class 10) has the stamp @0x00000032', log)
+        rc, log = self.build('above', added.replace('@50', '@0xFFFFFFF0'), bp)
+        self.assertEqual(rc, 0)
+        self.assertIn('above this build', log)
+
+    def test_unpinned_mod_field(self):
+        # v1 stamps the new field with its build and asks to pin it; v2 on v1 without the pin gives it the
+        # #stamp default, which build-100 saves would read: refused until the stamp is pinned
+        bp = self.base_obj(SOURCE)
+        added = SOURCE.replace('    var m1 = {:};', '    var m1 = {:};\n    var extra = 1;')
+        rc, log = self.build('v1', added, bp)
+        self.assertEqual(rc, 0)
+        self.assertIn('note: new field Thing.extra', log)
+        v1 = kcobj.load(os.path.join(self.dir, 'v1.obj'))
+        stamp = v1.classes[0].fields[2][3]
+        self.assertEqual(stamp, v1.build)
+        rc, log = self.build('v2', added.replace('m0 = a + b * 2;', 'm0 = a + b * 3;'), os.path.join(self.dir, 'v1.obj'))
+        self.assertEqual(rc, 3)
+        self.assertIn('the #stamp default', log)
+        self.assertIn('write @0x%08x after the field' % stamp, log)
+        pinned = added.replace('var extra = 1;', 'var extra = 1 @0x%08x;' % stamp)
+        rc, log = self.build('v2', pinned.replace('m0 = a + b * 2;', 'm0 = a + b * 3;'), os.path.join(self.dir, 'v1.obj'))
+        self.assertEqual(rc, 0, log)
+        self.assertNotIn('Thing.extra', log)
+
+    def test_default_build_on_a_release(self):
+        # a base build ahead of the clock (a release with a chosen id): the default id would be base + 1 for all;
+        # the source decompiled from the release names the release's build in #object
+        release = SOURCE.replace('#object 801 100', '#object 801 3000000000')
+        bp = self.base_obj(release)
+        changed = release.replace('m0 = a + b * 2;', 'm0 = a + b * 3;')
+        rc, log = self.build('mod', changed, bp)
+        self.assertEqual(rc, 0)
+        self.assertIn('WARNING: no --build', log)
+        self.assertEqual(kcobj.load(os.path.join(self.dir, 'mod.obj')).build, 3000000001)
+        rc, log = self.build('mod', changed, bp, '--build', '3000123456')
+        self.assertNotIn('no --build', log)
 
 
 if __name__ == '__main__':

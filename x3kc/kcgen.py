@@ -30,6 +30,15 @@ class Label:
         self.pos, self.name = None, name
 
 
+class ForeignLabel:
+    """A jump target in another method's code (asm `Class::Method + offset`): its entry + offset."""
+    __slots__ = ('ref', 'offset', 'name')
+
+    def __init__(self, ref, offset):
+        self.ref, self.offset = ref, offset
+        self.name = '%s::%s+%d' % (ref[0], ref[1], offset)
+
+
 class Env:
     """What codegen needs from the outside: string pool and method addresses."""
 
@@ -191,6 +200,12 @@ class FuncGen:
 
     def resolve(self):
         for pos, lab in self.jfix:
+            if isinstance(lab, ForeignLabel):
+                a = self.env.methods.get(lab.ref)
+                if a is None:
+                    raise GenError('unknown method %s::%s' % lab.ref)
+                struct.pack_into('>I', self.out, pos, a + lab.offset)
+                continue
             if lab.pos is None:
                 raise GenError('unplaced label %s' % lab.name)
             struct.pack_into('>I', self.out, pos, lab.pos)
@@ -507,6 +522,8 @@ class FuncGen:
         labels = {}
 
         def lab(name):
+            if isinstance(name, tuple):
+                return ForeignLabel(*name)      # code of another method: resolved from its entry
             return labels.setdefault(name, Label(name))
         for it in items:
             if it[0] == 'label':

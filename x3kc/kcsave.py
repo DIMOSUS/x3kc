@@ -171,9 +171,10 @@ def new_build_id(base_build):
     return max(int(time.time()), base_build + 1)
 
 
-def make_compatible(o, base, build, explicit_stamps):
+def make_compatible(o, base, build, explicit_stamps, describe=None):
     """Adjust the compiled object o for saves made with base: build id, stamps of added fields/classes, PTCH.
-    explicit_stamps(kind, cid, index) -> True when the source gave that stamp itself."""
+    explicit_stamps(kind, cid, index) -> True when the source gave that stamp itself; describe(cid, index) -> how
+    the report names a field (cid 0: a global)."""
     report = []
     o.build = build
     bcls = {c.id: c for c in base.classes}
@@ -207,6 +208,7 @@ def make_compatible(o, base, build, explicit_stamps):
     for j, r in enumerate(o.vars):
         if j >= len(base.vars) and not explicit_stamps('field', 0, j):
             r[3] = build
+    report.extend(stamp_checks(o, base, build, explicit_stamps, describe))
     if len(o.vars) < len(base.vars):
         report.append('WARNING: global variables removed: old saves will not load')
     m = code_map(base, o)
@@ -225,6 +227,52 @@ def make_compatible(o, base, build, explicit_stamps):
     gone = sum(1 for _, d in m if d is None)
     report.append('PTCH for base build %d: %d pairs (%d ranges gone)' % (base.build, len(segs_to_pairs(m)), gone))
     return report
+
+
+def stamp_checks(o, base, build, explicit_stamps, describe=None):
+    """The field stamps of the stamped object o against the saves it must load. The game reads a saved field only
+    when its stamp is at most the save's build, and a save holds every field of the object that wrote it. So for
+    each build of a save o loads (the base's and those of the base's PTCH records) o must read exactly the fields
+    such a save holds: a save of the base build all fields of the base, an older one the base's fields stamped at or
+    below its build. A class counts from its own stamp on: older saves hold no object of it. Lines with 'will not
+    load' break saves (compile refuses them)."""
+    describe = describe or (lambda cid, j: 'field %d of class %d' % (j, cid) if cid else 'global %d' % j)
+    known = sorted({base.build} | {b for b, _ in base.ptch})
+    bcls = {c.id: c for c in base.classes}
+    levels = [(0, o.vars, base.vars, 0)]
+    levels += [(c.id, c.fields, bcls[c.id].fields, bcls[c.id].name & 0xffffffff) for c in o.classes if c.id in bcls]
+    out = []
+    for cid, rows, brows, since in levels:
+        saves = [k for k in known if since <= k or k == base.build]
+        for j, r in enumerate(rows):
+            stamp = r[3] & 0xffffffff
+            old = brows[j][3] & 0xffffffff if j < len(brows) else None
+            wrong = [k for k in saves if (stamp <= k) != (old is not None and (k == base.build or old <= k))]
+            explicit = explicit_stamps('field', cid, j)
+            if wrong and old is None and not explicit:
+                out.append('WARNING: new %s gets this build 0x%08x as its stamp, at or below the build %d of saves '
+                           'it must load: those saves lack the field and will not load. Build with an id above '
+                           '0x%08x' % (describe(cid, j), build, max(wrong), max(known)))
+            elif wrong and old is None:
+                out.append('WARNING: new %s has the stamp @0x%08x in the source, at or below the build %d of saves '
+                           'it must load: those saves lack the field and will not load. Remove the stamp (the '
+                           'field gets this build) or give one above 0x%08x and at most this build 0x%08x'
+                           % (describe(cid, j), stamp, max(wrong), max(known), build))
+            elif wrong:
+                out.append('WARNING: %s has the stamp 0x%08x (%s), the base 0x%08x: saves of build %s will not load. '
+                           'Pin the base\'s stamp: write @0x%08x after the field'
+                           % (describe(cid, j), stamp, 'from the source' if explicit else 'the #stamp default', old,
+                              ', '.join(map(str, wrong)), old))
+            elif old is None and stamp > build:
+                out.append('WARNING: new %s has the stamp @0x%08x, above this build 0x%08x: the saves of this build '
+                           'hold the field, but a later build would not read it from them; give a stamp at most '
+                           '0x%08x' % (describe(cid, j), stamp, build, build))
+            elif old is None and not explicit:
+                out.append('note: new %s gets this build as its stamp; pin it in the source, @0x%08x after the '
+                           'field: without it a later build on top of this one gives the field the #stamp default '
+                           'and refuses (the saves before this build would read a field they do not have)'
+                           % (describe(cid, j), stamp))
+    return out
 
 
 def lost_inits(o, base):

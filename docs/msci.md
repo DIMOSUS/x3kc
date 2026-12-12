@@ -117,6 +117,8 @@ command calls.
 ## Tools
 ```
 x3kc msci-setup "<game>" work [--addon addon2]         texts, ware names, msci_db.json, work/scripts
+           [--mod DIR | --no-mod]                      the x3_src mod folder over the game (default: addon_mod /
+                                                       addon2_mod when it exists; README "x3_src engine installs")
 x3kc msci dis work/msci_db.json work/scripts/X.xml     script text as the editor shows it
 x3kc msci asm work/msci_db.json work/scripts/X.xml edited.txt > X.xml
 x3kc msci new work/msci_db.json X.txt -o X.xml          a new script from text alone (header from `//` lines)

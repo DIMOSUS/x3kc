@@ -184,7 +184,15 @@ def compile_source(path, cache=None, defines=None, quiet=False, target=None):
 
     def rows_of(k):
         out = []
-        for m in k.methods:
+        methods = k.methods
+        rows = [m.fn.row for m in methods]
+        if any(r is not None for r in rows):
+            if sorted(r for r in rows if r is not None) != list(range(len(methods))):
+                raise CompileError('%s: `row` must be given for every function of the class, 0..%d once each'
+                                   % ('the global functions' if k.id == 0 else 'class %s' % k.name,
+                                      len(methods) - 1))
+            methods = sorted(methods, key=lambda m: m.fn.row)
+        for m in methods:
             f = m.fn
             out.append([f.entry, pool.offset(m.name), f.frame_size, len(f.params)])
         return out
@@ -284,6 +292,7 @@ def main():
     except (CompileError, kcparse.ParseError, kcpre.PreError) as x:
         print('error:', x)
         return 1
+    saves_break = False
     if a.base:
         from . import kcsave
         base = kcobj.load(a.base)
@@ -298,6 +307,13 @@ def main():
                 build = o.build
             else:
                 build = kcsave.new_build_id(max(known))
+                if build == max(known) + 1:
+                    # the base's builds are ahead of the clock (a release with a chosen id): the default is not
+                    # unique, every other build on this base without --build gets the same id
+                    print('WARNING: no --build: the build id is the base\'s %d + 1, the same for every build on '
+                          'this base without --build; a save of one such build would load in another as its own '
+                          '(no PTCH, the wrong fields and code). Give this build an id of its own with --build, '
+                          'above %d' % (max(known), max(known)))
             if build in known:
                 print('error: build %d is the base build or already has a PTCH record in the base' % build)
                 return 3
@@ -308,8 +324,15 @@ def main():
                 if k is None:
                     return False
                 return (k.stamp is not None) if kind == 'class' else (k.fields[j].stamp is not None)
+
+            def describe(cid, j):
+                k = u.syms.classes.get(cid)
+                name = k.fields[j].name if k is not None and j < len(k.fields) else str(j)
+                if cid == 0:
+                    return 'global %s' % name
+                return 'field %s.%s (field %d of class %d)' % (k.name if k is not None else cid, name, j, cid)
             broken = False
-            for line in kcsave.make_compatible(o, base, build, explicit):
+            for line in kcsave.make_compatible(o, base, build, explicit, describe):
                 print(line)
                 broken |= 'will not load' in line
             segs = getattr(o, 'code_segs', None) or kcsave.code_map(base, o)
@@ -319,9 +342,8 @@ def main():
             if bad:
                 for line in foreach_frame_notes(o, fns, base):
                     print(line)
-            if (broken or bad) and not a.force:
-                print('error: old saves would break (see above); nothing written. --force writes anyway')
-                return 3
+            # the verifier still runs, so one build reports every problem
+            saves_break = (broken or bad) and not a.force
     if pool.added:
         print('%d new strings appended to the pool' % len(pool.added))
     from . import kcverify
@@ -336,7 +358,11 @@ def main():
                 print('verify ERROR: %s %s' % (m, l))
         if not a.force:
             print('error: the bytecode would break tasks in the game; nothing written. --force writes anyway')
-            return 4
+    if saves_break:
+        print('error: old saves would break (see above); nothing written. --force writes anyway')
+        return 3
+    if V.errors and not a.force:
+        return 4
     if a.out:
         data = o.serialize()
         with open(a.out, 'wb') as h:

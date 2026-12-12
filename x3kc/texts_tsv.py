@@ -1,10 +1,13 @@
 """All game texts of one language as `page:id<TAB>text`, with page ids as the game sees them.
 
-    x3kc texts <game dir> <lang 044> <out.tsv> [--addon addon2]
+    x3kc texts <game dir> <lang 044> <out.tsv> [--addon addon2] [--mod DIR | --no-mod]
 
 Sources, later ones override earlier ones: base catalogues (13.cat ... t/0001), addon catalogues (addon/NN.cat
-addon/t/*), loose addon/t/*.pck|xml. `--addon addon2` reads Farnham's Legacy (X3FL.exe loads addon2/ instead of addon/). Pages 300001-349999, 350000-379999, 380000-399999 are renumbered to their
-range start like SE_XMLImportText does (301903 -> 1903); the raw id is kept too.
+addon/t/*), loose addon/t/*.pck|xml, then the x3_src engine's mod folder (gameio: its catalogues, its loose t/
+files; the standard addon_mod / addon2_mod when it exists, `--mod DIR` another one, `--no-mod` none).
+`--addon addon2` reads Farnham's Legacy (X3FL.exe loads addon2/ instead of addon/). Pages 300001-349999,
+350000-379999, 380000-399999 are renumbered to their range start like SE_XMLImportText does (301903 -> 1903); the
+raw id is kept too.
 """
 import glob
 import html
@@ -47,16 +50,34 @@ def addon_arg(argv):
     return argv, addon
 
 
+def mod_arg(argv, game, addon):
+    """argv without `--mod DIR` / `--no-mod`, and the mod folder to read over the game (gameio.mod_folder): DIR,
+    none, or by default the standard one when it exists."""
+    from . import gameio
+    argv = list(argv)
+    mod = 'auto'
+    if '--no-mod' in argv:
+        argv.remove('--no-mod')
+        mod = None
+    if '--mod' in argv:
+        i = argv.index('--mod')
+        mod = argv[i + 1]
+        del argv[i:i + 2]
+    return argv, gameio.mod_folder(game, addon, mod)
+
+
 def main():
+    from . import gameio
     argv, addon = addon_arg(sys.argv[1:])
+    argv, mod = mod_arg(argv, argv[0], addon)
     game, lang, out = argv[0], argv[1], argv[2]
     docs = []
     for c in sorted(glob.glob(os.path.join(game, '[0-9][0-9].cat'))) + sorted(glob.glob(os.path.join(game, addon, '[0-9][0-9].cat'))):
         for p, _, _ in catx.read_index(c):
-            if '/t/' in '/' + p and p.lower().endswith(('.pck', '.xml')) and wanted(p, None, lang):
+            if '/t/' in '/' + catx.norm(p) and p.lower().endswith(('.pck', '.xml')) and wanted(catx.norm(p), None, lang):
                 b = catx.read_member(c, p)
                 b = unpck.unpack(b) if p.lower().endswith('.pck') else b
-                if wanted(p, b, lang):
+                if wanted(catx.norm(p), b, lang):
                     docs.append((c + ':' + p, b))
     for f in sorted(glob.glob(os.path.join(game, addon, 't', '*.*'))):
         if not f.lower().endswith(('.pck', '.xml')) or not wanted(f, None, lang):
@@ -65,6 +86,13 @@ def main():
         b = unpck.unpack(b) if f.lower().endswith('.pck') else b
         if wanted(f, b, lang):
             docs.append((f, b))
+    for name, src, read in gameio.mod_files(mod, addon, 't'):
+        if not name.endswith(('.pck', '.xml')) or not wanted(name, None, lang):
+            continue
+        b = read()
+        b = unpck.unpack(b) if name.endswith('.pck') else b
+        if wanted(name, b, lang):
+            docs.append((src, b))
     texts, titles = {}, {}
     for name, b in docs:
         t = b.decode('utf-8', 'replace')

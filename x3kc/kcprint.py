@@ -69,6 +69,7 @@ class Printer:
         self.syms = syms
         self.natives = set(natives)
         self.lines = []
+        self.row = None         # `row N` for the next function header (kcd: table order != code order)
         self.pcs = pcs              # append `// @offset` to every statement (input for annotators)
         self.offsets = offsets      # `// offset` of the entry after every `function` line (off: smaller diffs)
         self.comments = {}
@@ -399,7 +400,7 @@ class Printer:
         try:
             if ann.get('doc'):
                 self.comment(d, ann['doc'])
-            self.out(d, 'function %s(%s)%s {%s' % (name, params, frame, self.entry_tail(entry)))
+            self.out(d, 'function %s(%s)%s%s {%s' % (name, params, self.row_text(), frame, self.entry_tail(entry)))
             self.body(fn.body, d + 1)
             self.out(d, '}')
         except Exception:           # nothing half-printed stays behind
@@ -409,8 +410,13 @@ class Printer:
             self.unplaced.append('%d::%s @%06x' % (cid, name, pc))
         self.record[cid, name] = ([p.name for p in fn.params], self.loc_rec)
 
+    def row_text(self):
+        # `row N`: set by the decompiler for a function whose table row is not its code position
+        return '' if self.row is None else ' row %d' % self.row
+
     def asm_function(self, name, params, frame, entry, items, d):
-        self.out(d, 'function %s(%s) frame %d asm {%s' % (name, ', '.join(params), frame, self.entry_tail(entry)))
+        self.out(d, 'function %s(%s)%s frame %d asm {%s' % (name, ', '.join(params), self.row_text(), frame,
+                                                            self.entry_tail(entry)))
         for it in items:
             if it[0] == 'label':
                 self.out(0, '%s:' % it[1])

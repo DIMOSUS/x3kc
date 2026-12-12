@@ -115,6 +115,14 @@ x3kc msci build work/msci_db.json my.script.xms -o my.script.xml     то же �
 ```
 Farnham's Legacy: `x3kc msci-setup "<папка TC>" work-fl --addon addon2` (и `extract … --addon addon2`).
 
+**Установка движка x3_src.** Движок x3_src (x3rw) читает поверх игры папку мода: `<игра>/addon_mod` (FL
+`addon2_mod`), её каталоги `01.cat`, `02.cat`, ... (до первого пропущенного номера) — выше всех каталогов игры,
+её россыпь (разложенная как папка игры) — выше них. `extract`, `msci-setup`, `texts` и `wares` тоже читают её,
+если она есть, так что объекты, база команд (собственные команды движка, в FL среди них 3400-3408), тексты,
+имена товаров и скрипты — те, что грузит движок; первая строка вывода называет папку. `--mod DIR` — другая папка
+(`-mod DIR` движка), `--no-mod` — одна игра, как её видит стоковый exe. Функции Python (`gameio.extract`,
+`gameio.msci_setup`) читают одну игру, если не передан `mod=`.
+
 Mission Director:
 ```
 x3kc md dis "addon/director/2.183 Dual Convoy.xml" -o dc.xmd     XML -> текст

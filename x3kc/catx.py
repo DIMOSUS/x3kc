@@ -66,10 +66,10 @@ def main():
             print('packed', p, size)
         return 0
     for p, off, size in read_index(a.cat):
-        if a.pattern.lower() in p.lower():
+        if norm(a.pattern) in norm(p):          # FL's own catalogues name some members with backslashes
             print(p, size)
             if a.out:
-                dst = os.path.join(a.out, norm(p))
+                dst = os.path.join(a.out, p.replace(chr(92), '/'))   # the member's own case
                 os.makedirs(os.path.dirname(dst), exist_ok=True)
                 open(dst, 'wb').write(read_member(a.cat, p))
 

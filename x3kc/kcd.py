@@ -91,10 +91,17 @@ def asm_lines(o, code, entry, end, meth):
     targets = set()
     for i in ins:
         targets.update(i.targets())
-    bad = sorted(t for t in targets if t not in starts)
-    if bad:
-        raise AsmLinesError('jump into the middle of an instruction or out of the method (%06x)' % bad[0])
-    lab = lambda t: 'L%04x' % (t - entry)
+    foreign = {}
+    entries = sorted(meth)
+    for t in sorted(t for t in targets if t not in starts):
+        # a jump into another method's code (an optimizing compiler shares identical tails): `Class::Method + n`
+        k = bisect.bisect_right(entries, t) - 1
+        if k < 0 or entries[k] == entry or not any(
+                i.pc == t for i in kcisa.walk(code, entries[k], entries[k + 1] if k + 1 < len(entries) else len(code))):
+            raise AsmLinesError('jump into the middle of an instruction or out of the method (%06x)' % t)
+        cid, name = meth[entries[k]]
+        foreign[t] = '%s::%s + 0x%x' % ('' if cid == 0 else 'C%d' % cid, name, t - entries[k])
+    lab = lambda t: foreign.get(t) or 'L%04x' % (t - entry)
 
     def string(off):
         s = o.string(off)
@@ -433,9 +440,14 @@ def decompile(o, name, a, objname, carry=None):
         L.append('class %s%s%s {' % (nm, par, st))
         for j, f in enumerate(k.fields):
             L.append('    ' + field_text(o, f, default_stamp, fdoc.get((cid, j))))
-        for r in c.methods:
+        # code order; `row N` keeps the table order where another compiler made it differ
+        order = sorted(c.methods, key=lambda r: r[0])
+        rowed = order != list(c.methods)
+        for r in order:
             L.append('')
+            pr.row = c.methods.index(r) if rowed else None
             emit_function(r[0], cid, r, 1)
+        pr.row = None
         L.append('}')
         emitted.add(cid)
 
@@ -446,11 +458,14 @@ def decompile(o, name, a, objname, carry=None):
             q += 1
 
     emit_methodless_after(0)
+    symb_rowed = [r[0] for r in o.symb] != sorted(r[0] for r in o.symb)
     last_global = None
     for e, cid, r in rows:
         if cid == 0:
             L.append('')
+            pr.row = o.symb.index(r) if symb_rowed else None
             emit_function(e, 0, r, 0)
+            pr.row = None
         elif cid not in emitted:
             emit_class(cid)
             emit_methodless_after(clas_order.index(cid) + 1)

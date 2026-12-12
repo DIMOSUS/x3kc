@@ -116,6 +116,8 @@ id команды (около 830 веток); затем записать ре�
 ## Инструменты
 ```
 x3kc msci-setup "<игра>" work [--addon addon2]         тексты, имена товаров, msci_db.json, work/scripts
+           [--mod DIR | --no-mod]                      папка мода x3_src поверх игры (по умолчанию addon_mod /
+                                                       addon2_mod, если есть; README «Установка движка x3_src»)
 x3kc msci dis work/msci_db.json work/scripts/X.xml     текст скрипта, как в редакторе
 x3kc msci asm work/msci_db.json work/scripts/X.xml правка.txt > X.xml
 x3kc msci new work/msci_db.json X.txt -o X.xml          новый скрипт по одному тексту (шапка из строк `//`)

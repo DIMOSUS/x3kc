@@ -116,6 +116,7 @@ class FuncDecl:
         self.cls, self.name, self.params, self.frame, self.asm = cls, name, params, frame, asm
         self.start, self.end, self.line = start, end, line
         self.ast = None
+        self.row = None                     # `row N`: the place in the method table, None = source order
         self.ptypes = [None] * len(params)  # type hints of the parameters: (class name, token) | None
         self.rtype = None                   # return type hint: (class name, token) | None
         self.varargs = False                # the body reads __argc or an argN past its parameters
@@ -435,6 +436,11 @@ class Parser:
                     break
         self.expect(')')
         rtype = self.hint_opt()
+        row = None
+        if self.accept('row'):
+            # the method's place in its class's method table (SYMB for a global function) when it differs from
+            # the code order: objects of other compilers; Egosoft's keep both orders the same
+            row = self.number()
         frame = None
         if self.accept('frame'):
             frame = self.number()
@@ -459,6 +465,7 @@ class Parser:
                 varargs = True
         f = FuncDecl(cid, name, params, frame, asm, start, self.p, line)
         f.ptypes, f.rtype, f.varargs = ptypes, rtype, varargs
+        f.row = row
         self.u.funcs.append(f)
         return f
 
@@ -1195,14 +1202,29 @@ class BodyParser(Parser):
         from . import kcisa
         self.expect('{')
         items = []
+
+        def target():
+            # a label of this function, or `Class::Method + offset` (`::Function + offset`): code of another
+            # method that this one jumps into, as an optimizing compiler shares identical tails between methods
+            if self.accept('::'):
+                ref = (0, self.ident())
+            else:
+                name = self.ident()
+                if not self.accept('::'):
+                    return name
+                ref = (self.class_id(name), self.ident())
+            self.expect('+')
+            return ref, self.number()
+        labels = set()
         while not self.accept('}'):
             t = self.next()
             if t.kind != 'id':
                 raise self.err('instruction expected', t)
             if self.accept(':'):
-                if ('label', t.text) in items:
+                if t.text in labels:      # a set: asm bodies of other compilers run to thousands of lines
                     raise self.err('label %s defined twice' % t.text, t)
                 items.append(('label', t.text))
+                labels.add(t.text)
                 continue
             op = kcisa.OP.get(t.text)
             if op is None:
@@ -1226,7 +1248,7 @@ class BodyParser(Parser):
             elif f == 'n':
                 arg = self.ident()
             elif f == 't':
-                arg = self.ident()
+                arg = target()
             elif f == 'c':
                 if self.accept('::'):
                     arg = (0, self.ident())
@@ -1241,31 +1263,31 @@ class BodyParser(Parser):
                 arg = bytes.fromhex(dt.text[2:].rjust(16, '0'))
             elif op == 0x78:
                 base = self.number()
-                d = self.ident()
+                d = target()
                 self.expect('[')
                 tg = []
                 if not self.at(']'):
                     while True:
-                        tg.append(self.ident())
+                        tg.append(target())
                         if not self.accept(','):
                             break
                 self.expect(']')
                 cases = (base, d, tg)
             elif op == 0x79:
-                d = self.ident()
+                d = target()
                 ints, strs = [], []
                 self.expect('{')
                 while not self.accept('}'):
                     k = self.number()
                     self.expect(':')
-                    ints.append((k, self.ident()))
+                    ints.append((k, target()))
                     self.accept(',')
                 self.expect('{')
                 while not self.accept('}'):
                     kt = self.next()
                     k = parse_number(kt.text) if kt.kind == 'num' else unescape(kt.text)   # raw pool offset
                     self.expect(':')
-                    strs.append((k, self.ident()))
+                    strs.append((k, target()))
                     self.accept(',')
                 cases = (d, ints, strs)
             items.append(('insn', op, arg, cases))

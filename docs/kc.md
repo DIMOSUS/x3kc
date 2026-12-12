@@ -210,7 +210,14 @@ string). `savecheck` takes `-D` too.
 - The language server sees no `-D` names: it shows the `#else` branches.
 
 **Fallback form** — `function F(arg1) frame N asm { … }` with labels `L0012:` and the mnemonics of `kcisa.py`.
-`x3kc decompile --asm-all` writes every method this way. It was never needed for the stock objects.
+`x3kc decompile --asm-all` writes every method this way. It was never needed for the stock objects; objects made
+by other compilers (e.g. ComboMod's x3story) need it often. Such a compiler may also share an identical tail
+between methods: a jump into another method's code is written `jf Class::Method + 0x1a5` (`::Function + 0x…` for
+a global function), the offset counted from that method's entry. The verifier checks the tail as part of the
+jumping method. The offset is fixed: an edit of the method that holds the tail can leave it pointing elsewhere.
+Another compiler may also order a class's method table (or SYMB) unlike the code: the decompiler then writes the
+functions in code order and each with its table row, `function MenuAction() row 1 frame 5 asm {`; once one
+function of a class has `row`, every one needs it.
 
 ## How Egosoft's compiler generated code
 - **Frame at entry**, bottom up: `argN … arg1, argc, return address, context`.
@@ -269,8 +276,24 @@ How the game uses it (`Script::LoadVmState`, X3AP.exe 0x004a0880):
 
 What `compile --base base.obj` does:
 1. Gives the object a new build: the current time, but above every build the base knows. `--build` or `#object`
-   can set it; the base build and builds the base already has PTCH records for are refused.
-2. Stamps added fields, globals and classes with the new build, unless the source gives a stamp.
+   can set it; the base build and builds the base already has PTCH records for are refused. When the base's builds
+   are ahead of the clock (a release with a chosen id, like the x3_src engine's), the default is the base's highest
+   build + 1, the same for every build on that base: a save of one such mod would load in another as its own. The
+   compiler warns; give a mod built on a release an id of its own with `--build`.
+2. Stamps added fields, globals and classes with the new build, unless the source gives a stamp; then checks the
+   field stamps against the saves the object must load (those of the base's build and of its PTCH records). The game
+   reads a saved field only when its stamp is at most the save's build, and a save holds every field of the object
+   that wrote it, so for each such build the new object must read exactly the fields its saves hold (a class counts
+   from its own stamp on: older saves have no object of it). Refused (step 6):
+   - a new field with an explicit `@` stamp at or below one of those builds: those saves lack it. Write no stamp
+     (it gets the new build) or one above the base's builds and at most the new build;
+   - a field of the base whose stamp changed — typically a field a previous build of the mod added without a stamp:
+     that build stamped it with its own build, this source gives it the `#stamp` default, and the saves before that
+     build would read a cell they do not have. Pin it: the message names the stamp, write `@0x…` after the field.
+
+   A new field with a stamp above the new build gets a warning (a later build would not read it from this build's
+   saves), a new field without a stamp a note with the `@0x…` to pin it, so that the next version of the mod, built
+   on this one, keeps it.
 3. Maps base addresses to new ones: methods by name, instructions inside a method aligned with `difflib`. A saved
    pc is always the address after an instruction, so it moves with the instruction before it; when that one
    changed, the address is marked gone.
@@ -291,8 +314,8 @@ What `compile --base base.obj` does:
    commands, MSCI commands) does. The natives reference gives a `waits` verdict per native
    ([natives/README.md](natives/README.md#waits-and-savegame-return-sites)); where it disagrees with these lists, and
    what following it would change in the x3_src objects' return sites: [natives/sync_review.md](natives/sync_review.md).
-6. When something breaks savegames — lost fields, a removed class, a changed parent, wrong return addresses —
-   nothing is written and the exit code is 3; `--force` writes anyway.
+6. When something breaks savegames — lost fields, wrong field stamps, a removed class, a changed parent, wrong
+   return addresses — nothing is written and the exit code is 3; `--force` writes anyway.
 
 Rules for a mod: add fields **only at the end** of a class; never remove or reorder fields; changing an initial
 value does not reach old savegames (the compiler warns); do not add fields to a class that had none of its own in

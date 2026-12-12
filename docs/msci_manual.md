@@ -185,6 +185,10 @@ assert (r.type, r.value) == (5, '1,234,567')       # 5 = string
   `msci-setup … --xscript x3fl.xml` (your copy of [XScriptCompiler](https://github.com/Cycrowuk/XScriptCompiler)'s
   command list) the name is XScriptCompiler's function name instead (`$hq -> hqObjRemoveBlueprint: $type`). The
   reference tags them `synthetic`; what each one does is in its `Does` line.
+- **The x3_src engine (x3rw).** It adds commands of its own (FL 3400-3408) in its x3story and their editor texts
+  in its text pages, both in its mod folder `addon_mod` / `addon2_mod`. `msci-setup` reads that folder over the
+  game when it exists, so the database knows them; scripts using them run only in the engine (`--no-mod`: the
+  stock game's database). README "x3_src engine installs".
 
 ## Files and loading
 **File.** XML with the script array in `<codearray>`; see [msci.md](msci.md) for every cell. What matters when
@@ -812,7 +816,8 @@ their size at the top of each file. Every command is one line starting with `- *
   (`Var/Station`), by `condition`, prefer high `used`;
 - then read the `example_script` with `x3kc msci dis` to see the command in real use.
 
-Regenerate after a game update (and for TC, which has no generated reference here):
+Regenerate after a game update (and for TC, which has no generated reference here; on an x3_src install
+`--no-mod` gives the stock game's reference):
 ```
 x3kc msci-setup "<game>" work [--addon addon2]
 x3kc decompile work/x3story.obj src                         unnamed source, for msci map
