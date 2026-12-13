@@ -1,4 +1,5 @@
-"""Unpack X3 .pck files (gzip, optionally XOR-masked with the first byte ^ 0xC8) into plain files.
+"""Unpack X3 .pck files into plain files. A .pck is read as the game reads it (x3_src src/archive/resource.cpp
+decodeResource): a gzip stream, a gzip stream XOR-masked with the first byte ^ 0xC8, or else plain content as it is.
 
     x3kc unpck <src dir> <dst dir> [ext]      .pck -> .xml (ext), other files copied as they are
 """
@@ -7,13 +8,18 @@ import os
 import shutil
 import sys
 
+GZIP_MAGIC = b'\x1f\x8b'
+MASK_BASE = 0xC8  # a masked file's first byte is MASK_BASE ^ its key
+
 
 def unpack(b):
-    try:
+    if b[:2] == GZIP_MAGIC:
         return gzip.decompress(b)
-    except OSError:
-        k = b[0] ^ 0xC8
-        return gzip.decompress(bytes(x ^ k for x in b[1:]))
+    if len(b) >= 3:
+        k = b[0] ^ MASK_BASE
+        if bytes((b[1] ^ k, b[2] ^ k)) == GZIP_MAGIC:
+            return gzip.decompress(bytes(x ^ k for x in b[1:]))
+    return bytes(b)  # neither: the game takes the bytes as they are
 
 
 def main():

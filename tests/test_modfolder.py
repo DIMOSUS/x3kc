@@ -86,6 +86,31 @@ class ModFolder(unittest.TestCase):
                          [('plugin.mod.pck', SCRIPT)])
 
 
+    def test_pck_kinds(self):
+        # a .pck is read as the game reads it: gzip, masked gzip, or plain content as it is
+        from x3kc import unpck
+        plain = b'<?xml version="1.0"?><script>plain</script>'
+        packed = gzip.compress(plain)
+        key = 0x5A
+        masked = bytes([key ^ unpck.MASK_BASE]) + bytes(x ^ key for x in packed)
+        for data in (packed, masked, plain, b'', b'<'):
+            self.assertEqual(unpck.unpack(data), plain if len(data) > 1 else data)
+        src, dst = os.path.join(self.game, 'pck'), os.path.join(self.game, 'xml')
+        os.makedirs(src)
+        for name, data in (('gz.pck', packed), ('masked.pck', masked), ('plain.pck', plain)):
+            with open(os.path.join(src, name), 'wb') as f:
+                f.write(data)
+        rc, log = self.quiet(['unpck', src, dst])
+        self.assertEqual(rc, 0)
+        self.assertIn('0 failed', log)
+        for name in ('gz.xml', 'masked.xml', 'plain.xml'):
+            self.assertEqual(open(os.path.join(dst, name), 'rb').read(), plain)
+        # msci-setup's mod folder scripts: a plain .pck becomes its .xml
+        mod = os.path.join(self.game, 'addon2_mod')
+        catx.write_catalog(os.path.join(mod, '02.cat'), [('addon2/scripts/plugin.plain.pck', plain)])
+        files = gameio.mod_files(mod, 'addon2', 'scripts')
+        self.assertIn(plain, [unpck.unpack(r()) for n, _, r in files if n == 'plugin.plain.pck'])
+
     def test_cat_pattern_and_case(self):
         # `cat` finds backslash members by a forward-slash pattern and extracts them in the member's own case
         out = os.path.join(self.game, 'x')
