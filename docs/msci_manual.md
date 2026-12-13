@@ -197,7 +197,7 @@ writing one:
 - `codearray[1]` (engine version) ≥ 40, `codearray[4] & 1` clear; else not loaded (code).
 - `<sourceplaintext>`/`<sourcetext>` are for people and the editor; the game ignores them. `<signature>` is
   checked against the code.
-- `.pck` is a gzip-packed `.xml` (`x3kc unpck`). How a script file is found (code: `LoadAllScripts`, exe
+- `.pck` is an `.xml` packed with gzip, gzip with a one-byte XOR mask, or stored plain (`x3kc unpck` reads all three, as the game does). How a script file is found (code: `LoadAllScripts`, exe
   `SE_GetDir`, `SE_ReadFile`, `archive::resolveName`):
   1. the list of scripts is the **directory listing on disk** of `addon/scripts` (`_findfirst`): `*.xml` and
      `*.pck`, extension cut off. **A script that exists only inside a catalogue is never loaded.**
