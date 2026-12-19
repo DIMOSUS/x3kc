@@ -21,7 +21,9 @@ about it; the complete working example is the [FPS counter](#example-an-fps-coun
 - **A turned picture** (the x3_src engine only, targets `x3_src-ap` / `x3_src-fl`):
   `B3D_TexBltBlockRotatedAlpha(src, dst, sx, sy, sw, sh, cx, cy, w, h, turn[, color])` draws the `(sx, sy, sw, sh)`
   rectangle of texture `src` into `dst` as a `w × h` quad centred on `(cx, cy)`, turned clockwise by `turn` (65536 =
-  a full turn, as `SA_SetRot`; 16384 = 90°). Centre and size are texture pixels and may be fractional. As
+  a full turn, as `SA_SetRot`; 16384 = 90°). Centre and size are texture pixels and may be fractional; the centre is
+  a point: at turn 0, centre `(x + w/2, y + h/2)` covers what `B3D_TexBltBlockAlpha` at `(x, y)` covers, pixel-crisp
+  only when centre − size/2 is whole. Size below 4096 px, the turned quad's half extent below about 2045 px. As
   `B3D_TexBltBlockAlpha`, its rgb is multiplied by `color`'s (default `-1`) and it is laid over by its own alpha.
   Each pixel averages the part of the source it covers, so a shrunk icon stays clean and does not shimmer while it
   turns; the edges are antialiased and neighbouring atlas cells never bleed in. One icon picture replaces a set cut
