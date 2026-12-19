@@ -18,6 +18,14 @@ about it; the complete working example is the [FPS counter](#example-an-fps-coun
   `MPF_GENERATED | MPF_WRITEABLE`: blank surfaces of the size the row gives, created on first use. They are drawn
   with `B3D_TexRectFill`, `B3D_TexTextBlock`, `B3D_TexBltBlockAlpha` and friends; colours are ARGB, `0` is fully
   transparent.
+- **A turned picture** (the x3_src engine only, targets `x3_src-ap` / `x3_src-fl`):
+  `B3D_TexBltBlockRotatedAlpha(src, dst, sx, sy, sw, sh, cx, cy, w, h, turn[, color])` draws the `(sx, sy, sw, sh)`
+  rectangle of texture `src` into `dst` as a `w × h` quad centred on `(cx, cy)`, turned clockwise by `turn` (65536 =
+  a full turn, as `SA_SetRot`; 16384 = 90°). Centre and size are texture pixels and may be fractional. As
+  `B3D_TexBltBlockAlpha`, its rgb is multiplied by `color`'s (default `-1`) and it is laid over by its own alpha.
+  Each pixel averages the part of the source it covers, so a shrunk icon stays clean and does not shimmer while it
+  turns; the edges are antialiased and neighbouring atlas cells never bleed in. One icon picture replaces a set cut
+  per angle: `B3D_TexBltBlockRotatedAlpha(icons, mapTex, 0, 0, 64, 64, x, y, 12, 12, heading)`.
 - **Pixel coordinates.** `B3D_InstSetFlags2(inst, B3D_InstGetFlags2(inst) | flags)` with `0x200` makes the
   instance a pixel-space 2D element; the anchor bits choose the screen edge the position counts from: `0x1000` left,
   `0x2000` right, `0x4000` top, `0x8000` bottom. `B3D_InstSetPos(inst, x, y, 0)` then places the **centre** of the

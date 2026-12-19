@@ -852,3 +852,4 @@ X2_UpdateCursorSteering	mutating	sets cursor marker, aim flag, cursor position
 X2_XMLImportGalaxy	pure	parses XML text into new nested arrays
 B3D_CreateShipPreview	mutating	allocates an isolated display model
 B3D_UpdateShipPreview	mutating	moves the studio camera and updates the projected mount positions
+B3D_TexBltBlockRotatedAlpha	mutating	draws a scaled, turned block into the destination texture

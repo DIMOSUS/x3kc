@@ -17,7 +17,7 @@ entry on hover and jumps to it on "go to definition".
 | [SA](SA.md) | objects in space: ships, stations, sectors, docking, orders, cargo, weapons, cut-scene placement | 379 | 378 | 378 | 1 | 27 | 266 / 103 / 10 |
 | [SE](SE.md) | the script engine: strings, arrays, tables, maths, texts, tasks, files, registry, the MSCI evaluator | 160 | 160 | 160 | 0 | 1 | 138 / 22 / 0 |
 | [TI](TI.md) | timers: delays, interrupts, the game and real clocks, time warp | 16 | 16 | 16 | 0 | 5 | 15 / 1 / 0 |
-| [B3D](B3D.md) | 3D rendering: instance nodes, scenes, cameras, lights, textures, screen overlays, icons | 148 | 144 | 146 | 2 | 0 | 88 / 56 / 4 |
+| [B3D](B3D.md) | 3D rendering: instance nodes, scenes, cameras, lights, textures, screen overlays, icons | 149 | 144 | 146 | 3 | 0 | 89 / 56 / 4 |
 | [J3D](J3D.md) | cut-scene jobs, takes and paths (in the B3D dispatcher) | 24 | 24 | 24 | 0 | 5 | 19 / 5 / 0 |
 | [INS](INS.md) | the cockpit and its instruments: views, targets, radar, monitors, galaxy map, overlay icons, dust | 113 | 113 | 113 | 0 | 1 | 67 / 46 / 0 |
 | [X2](X2.md) | game control: saves, settings, benchmark, controller tables, registry, game state | 42 | 41 | 40 | 1 | 0 | 35 / 7 / 0 |
@@ -26,7 +26,7 @@ entry on hover and jumps to it on "go to definition".
 | [MOV](MOV.md) | movies and voice streams | 14 | 14 | 14 | 0 | 3 | 13 / 1 / 0 |
 | [SFX](SFX.md) | sound: samples, 3D sounds, MOD music, volumes, EAX rooms | 40 | 40 | 40 | 0 | 3 | 28 / 11 / 1 |
 | [GS](GS.md) | the gate network: routes between sectors, sector owners, gates | 6 | 6 | 6 | 0 | 0 | 3 / 3 / 0 |
-| all | | 1002 | 987 | 988 | 13 | 46 | 731 / 256 / 15 |
+| all | | 1003 | 987 | 988 | 14 | 46 | 732 / 256 / 15 |
 
 AP and FL count the natives of each exe (`x3kc/natives_ap.txt`, `natives_fl.txt`; the seven upper-case `SFX_` flag names included, see `callable`); "x3_src own" the engine's additions (`natives_x3src.txt`).
 

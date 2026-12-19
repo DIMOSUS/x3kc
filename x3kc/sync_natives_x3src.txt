@@ -16,3 +16,4 @@ P_SetJoyRole
 P_SetUpscalerSharpness
 SA_GetBulletTypeHalfZ
 X2_GetStoryBuild
+B3D_TexBltBlockRotatedAlpha
